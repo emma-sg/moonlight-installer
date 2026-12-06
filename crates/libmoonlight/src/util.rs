@@ -54,14 +54,20 @@ pub fn detect_install_type(exe: &Path) -> Option<Branch> {
 
 #[must_use]
 pub fn detect_install(exe: &Path) -> Option<InstallInfo> {
-    let folder = exe.parent()?;
+    let path = if std::env::consts::OS == "macos"
+        && exe.extension().is_some_and(|extension| extension == "app")
+    {
+        exe.to_path_buf()
+    } else {
+        exe.parent()?.to_path_buf()
+    };
     let install_type = detect_install_type(exe)?;
-    let app_dir = get_app_dir(folder).ok()?;
+    let app_dir = get_app_dir(&path).ok()?;
 
     Some(InstallInfo {
         install: DetectedInstall {
             branch: install_type,
-            path: folder.to_path_buf(),
+            path,
             flatpak_id: None,
         },
         patched: app_dir.join(PATCHED_ASAR).exists(),
@@ -72,7 +78,13 @@ pub fn detect_install(exe: &Path) -> Option<InstallInfo> {
 pub fn get_app_dir(path: &Path) -> crate::Result<PathBuf> {
     match std::env::consts::OS {
         "windows" | "linux" => Ok(path.join("resources")),
-        "macos" => Ok(path.to_path_buf()),
+        "macos" => {
+            if path.extension().is_some_and(|extension| extension == "app") {
+                Ok(path.join("Contents/Resources"))
+            } else {
+                Ok(path.to_path_buf())
+            }
+        }
         _ => unimplemented!("Unsupported OS"),
     }
 }
@@ -194,4 +206,32 @@ pub fn ensure_flatpak_overrides(id: &str) -> crate::Result<()> {
     serde_ini::to_writer(&mut file, &overrides).expect("ini serialization to succeed");
 
     Ok(())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_bundle_resolves_to_its_resources_directory() {
+        let app = Path::new("/Applications/Discord.app");
+
+        assert_eq!(get_app_dir(app).unwrap(), app.join("Contents/Resources"));
+    }
+
+    #[test]
+    fn detect_install_preserves_an_app_bundle_path() {
+        let app = Path::new("/Applications/Discord.app");
+        let install = detect_install(app).unwrap();
+
+        assert_eq!(install.install.path, app);
+    }
+
+    #[test]
+    fn detect_install_accepts_an_asar_path() {
+        let resources = Path::new("/Applications/Discord.app/Contents/Resources");
+        let install = detect_install(&resources.join("app.asar")).unwrap();
+
+        assert_eq!(install.install.path, resources);
+    }
 }

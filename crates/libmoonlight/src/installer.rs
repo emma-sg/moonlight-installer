@@ -358,3 +358,29 @@ const DOWNLOAD_DIR = {};
         std::fs::rename(&config, config.with_file_name(new_name)).ok();
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_app_asar_error_includes_its_full_path() {
+        let app = PathBuf::from("/nonexistent/Discord.app");
+        let install = DetectedInstall {
+            branch: Branch::Stable,
+            path: app.clone(),
+            flatpak_id: None,
+        };
+
+        let error = Installer::new().patch_install(&install, None).unwrap_err();
+        let expected = app.join("Contents/Resources/app.asar");
+
+        assert!(
+            error
+                .to_string()
+                .contains(expected.to_string_lossy().as_ref()),
+            "error did not include {}: {error}",
+            expected.display()
+        );
+    }
+}
